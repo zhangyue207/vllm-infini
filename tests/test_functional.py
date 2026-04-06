@@ -10,6 +10,7 @@ import torch
 
 FAKE_WEIGHT_PATH = "/vllm-workspace/vllm-ascend/tests/ut/fake_weight"
 REAL_MODEL_PATH = "/workspace/models/Qwen/Qwen2.5-0.5B-Instruct"
+LLAMA_8B_PATH = "/workspace/models/9g_8b_thinking_llama"
 
 
 def _npu_available() -> bool:
@@ -85,3 +86,34 @@ def test_llm_generate_real():
     text = outputs[0].outputs[0].text
     assert len(text) > 0, "Expected non-empty output"
     print(f"\nReal model output: {text!r}")
+
+
+@pytest.mark.skipif(not _npu_available(), reason="NPU not available")
+def test_llm_generate_llama_8b():
+    """Run LLM.generate() with 9g_8b_thinking_llama (Llama-8B, GQA) on NPU.
+
+    Exercises the GQA path (32 query heads, 2 KV heads) with real weights.
+    """
+    import os
+
+    if not os.path.isdir(LLAMA_8B_PATH):
+        pytest.skip(f"Model not found at {LLAMA_8B_PATH}")
+
+    from vllm import LLM, SamplingParams
+
+    llm = LLM(
+        model=LLAMA_8B_PATH,
+        dtype="float16",
+        max_model_len=1024,
+        enforce_eager=True,
+    )
+
+    outputs = llm.generate(
+        ["What is 1+1?"],
+        SamplingParams(max_tokens=64, temperature=0.0),
+    )
+
+    assert len(outputs) == 1
+    text = outputs[0].outputs[0].text
+    assert len(text) > 0, "Expected non-empty output"
+    print(f"\nLlama-8B output: {text!r}")
