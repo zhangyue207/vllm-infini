@@ -1,14 +1,15 @@
-"""Functional test: vLLM LLM.generate() through InfiniPlatform.
+"""Functional tests: vLLM LLM.generate() through InfiniPlatform.
 
-Uses dummy weights (random tensors matching the model architecture) so no
-model download is required.  The OPT-125m config bundled with vllm-ascend
-tests provides the architecture definition.
+Two test levels:
+- test_llm_generate_dummy: uses dummy weights (random tensors), no model needed.
+- test_llm_generate_real: uses real Qwen2.5-0.5B-Instruct weights.
 """
 import pytest
 import torch
 
 
 FAKE_WEIGHT_PATH = "/vllm-workspace/vllm-ascend/tests/ut/fake_weight"
+REAL_MODEL_PATH = "/workspace/models/Qwen/Qwen2.5-0.5B-Instruct"
 
 
 def _npu_available() -> bool:
@@ -52,3 +53,35 @@ def test_llm_generate_dummy():
     assert len(outputs) == 1
     assert len(outputs[0].outputs) == 1
     assert len(outputs[0].outputs[0].token_ids) == 8
+
+
+@pytest.mark.skipif(not _npu_available(), reason="NPU not available")
+def test_llm_generate_real():
+    """Run LLM.generate() with real Qwen2.5-0.5B-Instruct weights on NPU.
+
+    Verifies that the model loads, runs a prefill + decode pass, and returns
+    coherent (non-empty) text output.
+    """
+    import os
+
+    if not os.path.isdir(REAL_MODEL_PATH):
+        pytest.skip(f"Real model not found at {REAL_MODEL_PATH}")
+
+    from vllm import LLM, SamplingParams
+
+    llm = LLM(
+        model=REAL_MODEL_PATH,
+        dtype="float16",
+        max_model_len=512,
+        enforce_eager=True,
+    )
+
+    outputs = llm.generate(
+        ["Hello, who are you?"],
+        SamplingParams(max_tokens=32, temperature=0.0),
+    )
+
+    assert len(outputs) == 1
+    text = outputs[0].outputs[0].text
+    assert len(text) > 0, "Expected non-empty output"
+    print(f"\nReal model output: {text!r}")
