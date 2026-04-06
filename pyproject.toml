@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vllm-infini"
+version = "0.1.0"
+description = "vLLM plugin that runs LLaMA-like models using InfiniOps kernels"
+requires-python = ">=3.9"
+dependencies = [
+    "torch",
+    "torch_npu",
+    "InfiniOps",
+    "vllm",
+]
+
+[project.entry-points."vllm.platform_plugins"]
+infini = "vllm_infini:register"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["vllm_infini*"]
