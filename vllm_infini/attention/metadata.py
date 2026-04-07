@@ -52,6 +52,8 @@ class InfiniAttentionMetadataBuilder(AttentionMetadataBuilder[InfiniAttentionMet
     ):
         super().__init__(kv_cache_spec, layer_names, vllm_config, device)
         self.block_size = kv_cache_spec.block_size
+        # Cache decode KV cumulative-length buffers to avoid per-step NPU allocs.
+        self._decode_kv_cu_cache: dict[int, torch.Tensor] = {}
 
     def build(
         self,
@@ -98,7 +100,11 @@ class InfiniAttentionMetadataBuilder(AttentionMetadataBuilder[InfiniAttentionMet
         # Build decode cu_seqlens (one token per request).
         if num_decodes > 0:
             decode_kv_lens = seq_lens[:num_decodes]
-            decode_kv_cu = torch.zeros(num_decodes + 1, dtype=torch.int64, device=self.device)
+            if num_decodes not in self._decode_kv_cu_cache:
+                self._decode_kv_cu_cache[num_decodes] = torch.zeros(
+                    num_decodes + 1, dtype=torch.int64, device=self.device
+                )
+            decode_kv_cu = self._decode_kv_cu_cache[num_decodes]
             decode_kv_cu[1:] = torch.cumsum(decode_kv_lens, dim=0)
         else:
             decode_kv_cu = None

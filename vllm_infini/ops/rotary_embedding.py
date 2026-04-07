@@ -8,7 +8,10 @@ from vllm.model_executor.layers.rotary_embedding import RotaryEmbedding
 
 @CustomOp.register_oot(name="rotary_embedding")
 class InfiniRotaryEmbedding(RotaryEmbedding):
-    """Rotary position embedding backed by `infini.ops.rotary_embedding`."""
+    """Rotary position embedding backed by `infini.ops.rotary_embedding`.
+
+    In-place: modifies query and key directly, no output allocation per step.
+    """
 
     def forward_oot(
         self,
@@ -18,12 +21,9 @@ class InfiniRotaryEmbedding(RotaryEmbedding):
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         stream = torch.npu.current_stream().npu_stream
 
-        # Ensure the cos/sin cache is on the same device as the inputs.
         cos_sin_cache = self.cos_sin_cache.to(query.device, non_blocking=True)
 
-        query_out = torch.empty_like(query)
-        key_out = torch.empty_like(key) if key is not None else None
-
+        # In-place: pass query/key as their own outputs — no per-step allocation.
         infini.ops.rotary_embedding(
             positions,
             query,
@@ -32,9 +32,9 @@ class InfiniRotaryEmbedding(RotaryEmbedding):
             self.head_size,
             self.rotary_dim,
             self.is_neox_style,
-            query_out,
-            key_out,
+            query,
+            key,
             stream=stream,
         )
 
-        return query_out, key_out
+        return query, key

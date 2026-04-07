@@ -95,6 +95,9 @@ class InfiniAttentionImpl(AttentionImpl):
         self.scale = scale
         self.num_kv_heads = num_kv_heads if num_kv_heads is not None else num_heads
         self.sliding_window = sliding_window
+        # Cache cu_q tensors for decode path to avoid per-step NPU allocations.
+        # Keys are batch sizes; values are [0, 1, …, B] tensors on the NPU.
+        self._cu_q_cache: dict[int, torch.Tensor] = {}
 
     def forward(
         self,
@@ -178,11 +181,16 @@ class InfiniAttentionImpl(AttentionImpl):
             q_d = q[: attn_metadata.num_decode_tokens]
             out_d = output[: attn_metadata.num_decode_tokens]
 
-            # For decode, build per-request cu_seqlens from seq_lens tensor.
-            cu_q = torch.arange(
-                0, attn_metadata.num_decodes + 1,
-                dtype=torch.int64, device=query.device,
-            )
+            # For decode, build per-request cu_seqlens: [0, 1, …, B].
+            # Each decode request contributes exactly 1 query token, so this
+            # tensor is always a simple range. Cache it to avoid per-step NPU
+            # allocation (32 layers × N decode steps = significant overhead).
+            num_decodes = attn_metadata.num_decodes
+            if num_decodes not in self._cu_q_cache:
+                self._cu_q_cache[num_decodes] = torch.arange(
+                    0, num_decodes + 1, dtype=torch.int64, device=query.device,
+                )
+            cu_q = self._cu_q_cache[num_decodes]
 
             infini.ops.flash_attention(
                 q_d, k_cache, v_cache,

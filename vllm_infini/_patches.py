@@ -64,6 +64,20 @@ def apply() -> None:
     torch.accelerator.reset_peak_memory_stats = _reset_peak_memory_stats
     torch.accelerator.empty_cache = _empty_cache
 
+    # Route all unquantized linear projections through infini.ops.matmul.
+    # trans_b=True is handled inside CANN via swapped strides in the aclTensor
+    # descriptor — no weight.T.contiguous() copy needed on the Python side.
+    # Output buffer is cached per layer to eliminate torch.empty() per step.
+    # NOTE: currently ~0.028 ms vs F.linear ~0.017 ms due to per-call
+    # GetWorkspaceSize overhead; will improve once executor caching lands in
+    # Operator<Matmul, kAscend>.
+    try:
+        import vllm.model_executor.layers.utils as _linear_utils
+        from vllm_infini.ops.linear import infini_unquantized_gemm
+        _linear_utils.default_unquantized_gemm = infini_unquantized_gemm
+    except ImportError:
+        pass
+
     # The top-k/top-p Triton kernel cannot be compiled on Ascend (the
     # triton-adapter-opt tool returns exit code 1).  Force the PyTorch
     # fallback by masking HAS_TRITON in the sampler module.
